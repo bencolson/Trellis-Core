@@ -356,14 +356,16 @@ extension RGBPrimaries {
 
 // MARK: - CST
 
-/// What happens to scene values above display white after a log CST.
+/// What happens to scene values above display white (and wide-gamut negative
+/// Rec 709 channels) after a log CST.
 public enum HighlightHandling: String, CaseIterable, Sendable {
-    /// Clip at display white, as Resolve's Color Space Transform with
-    /// Tone Mapping set to None.
+    /// Clip at [0, 1] per channel, as Resolve's Color Space Transform with
+    /// Tone Mapping and Gamut Mapping set to None.
     case clip
-    /// Soft shoulder from 80% display-linear, applied to max(R,G,B) so hue
-    /// ratios are kept: `y = k + (1−k)·t/(1+t)`, `t = (m−k)/(1−k)`, k = 0.8.
-    /// Trellis's own curve; it does not match any Resolve setting exactly.
+    /// Hue-preserving chromatic gamut compression on wide-gamut negative
+    /// channels, followed by a soft shoulder from 50% display-linear (~75% IRE,
+    /// +1.47 EV above 18% grey) applied to max(R,G,B) so hue ratios are kept:
+    /// `y = k + (1−k)·t/(1+t)`, `t = (m−k)/(1−k)`, k = 0.5.
     case rollOff
 
     public var label: String {
@@ -373,16 +375,42 @@ public enum HighlightHandling: String, CaseIterable, Sendable {
         }
     }
 
-    /// Knee of the roll-off, in display-linear light.
-    public static let knee = 0.8
+    /// Knee of the roll-off, in display-linear light (~75% IRE in Rec 709 / 2.4).
+    public static let knee = 0.5
+
+    /// Chromatic distance threshold for hue-preserving wide-gamut negative
+    /// channel compression in `.rollOff` mode.
+    public static let gamutCompressThreshold = 0.85
+
+    /// Pulls wide-gamut negative channels smoothly onto `[0, a]` toward
+    /// `a = max(r, g, b)` using a C¹ hyperbolic curve on chromatic distance
+    /// `d = (a − c)/a`, preserving hue ratios instead of hard-clipping
+    /// individual negative channels to 0.
+    @inlinable
+    public static func compressNegativeChannels(_ rgb: Vector3,
+                                                threshold: Double = gamutCompressThreshold) -> Vector3 {
+        let a = max(rgb.x, max(rgb.y, rgb.z))
+        guard a > 0 else { return Vector3(0, 0, 0) }
+        let dX = (a - rgb.x) / a
+        let dY = (a - rgb.y) / a
+        let dZ = (a - rgb.z) / a
+        let m = max(dX, max(dY, dZ))
+        guard m > threshold else { return rgb }
+        let t = (m - threshold) / (1 - threshold)
+        let h = threshold + (1 - threshold) * t / (1 + t)
+        let k = h / m
+        return Vector3(max(a - dX * k * a, 0),
+                       max(a - dY * k * a, 0),
+                       max(a - dZ * k * a, 0))
+    }
 
     @inlinable
     public func apply(_ rgb: Vector3) -> Vector3 {
-        let v = Vector3(max(rgb.x, 0), max(rgb.y, 0), max(rgb.z, 0))
         switch self {
         case .clip:
-            return Vector3(min(v.x, 1), min(v.y, 1), min(v.z, 1))
+            return Vector3(min(max(rgb.x, 0), 1), min(max(rgb.y, 0), 1), min(max(rgb.z, 0), 1))
         case .rollOff:
+            let v = Self.compressNegativeChannels(rgb)
             let m = max(v.x, v.y, v.z)
             let k = Self.knee
             guard m > k else { return v }

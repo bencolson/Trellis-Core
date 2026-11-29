@@ -286,7 +286,7 @@ public enum TrellisCLI {
             if case .camera = mode {
                 comments.append("cst: camera log → Rec 709 / 2.4, highlights \(highlights == .clip ? "clipped" : "rolled off")"
                                 + " — \(tally.cstHandled) of \(size * size * size) points outside Rec 709 or "
-                                + (highlights == .clip ? "above white" : "above the 0.8 knee"))
+                                + (highlights == .clip ? "above white" : "above the \(HighlightHandling.knee) knee"))
             }
             comments += [
                 "gamut: \(gamutUpdateFor(mode, gamut.label, tally, gridPoints: size * size * size))",
@@ -603,9 +603,9 @@ private static func exitCode(report: Validate.Report, identity: Validate.Identit
     /// calculated (never tuned) limits.
     private static func softGamutLabel() -> String {
         let l = Bake.adobeToRec709Limits
-        return String(format: "soft compression toward white (threshold 1.0, "
+        return String(format: "soft compression toward white (threshold %.2f, "
                       + "calculated limits [%.4f, %.4f, %.4f]) + hard-clip safety net",
-                      l.x, l.y, l.z)
+                      Bake.defaultGamutThreshold, l.x, l.y, l.z)
     }
 
     /// The `.cube` header's gamut line: the handling that ran, plus the tally

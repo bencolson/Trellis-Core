@@ -124,12 +124,38 @@ final class GamutCompressTests: XCTestCase {
     // MARK: - Properties (M4.2 task 4)
 
     func testIdentityInsideTheThreshold() {
-        // In-gamut linear Rec 709 (all channels in [0,1]) must pass through
-        // bit-identically at the default threshold.
-        let handler = Bake.gamutCompress()
+        // At threshold = 1.0, every in-gamut linear Rec 709 point passes through bit-identically.
+        let boundary = Bake.gamutCompress(threshold: 1.0)
         for v in adobeLinear709Grid() where maxNorm(v) <= 1.0 - 1e-12 && v.x >= 0 && v.y >= 0 && v.z >= 0 {
-            XCTAssertEqual(handler(v), v, "in-gamut \(v) changed")
+            XCTAssertEqual(boundary(v), v, "in-gamut \(v) changed at t=1.0")
         }
+        // At the default graded threshold (0.85), every point inside chromatic distance <= 0.85
+        // and achromatic <= aThreshold passes through bit-identically.
+        let t = Bake.defaultGamutThreshold
+        let handler = Bake.gamutCompress()
+        for v in adobeLinear709Grid() {
+            let a = max(max(v.x, v.y), v.z)
+            guard a > 0 else { continue }
+            let m = max((a - v.x) / a, max((a - v.y) / a, (a - v.z) / a))
+            let aThresh = 1.0 - (1.0 - t) * min(max(m, 0), 1)
+            if a <= aThresh - 1e-12 && m <= t - 1e-12 {
+                XCTAssertEqual(handler(v), v, "inside-threshold \(v) changed at default t=\(t)")
+            }
+        }
+    }
+
+    func testDefaultThresholdIsGradedNotFlatBoundarySnap() {
+        // Issue #15: default threshold (< 1.0) must produce a smooth, strictly
+        // graded ramp across out-of-gamut greens instead of snapping everything
+        // identically onto R = 0.
+        XCTAssertLessThan(Bake.defaultGamutThreshold, 1.0)
+        let handler = Bake.gamutCompress()
+        let a = handler(Vector3(-0.05, 0.8, 0.05))
+        let b = handler(Vector3(-0.15, 0.8, 0.05))
+        let c = handler(Vector3(-0.30, 0.8, 0.05))
+        XCTAssertGreaterThan(a.x, b.x)
+        XCTAssertGreaterThan(b.x, c.x)
+        XCTAssertGreaterThan(c.x, 0.0, "moderate out-of-gamut green should remain above 0 until the extreme corner")
     }
 
     func testNeutralStaysNeutral() {

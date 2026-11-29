@@ -109,12 +109,25 @@ final class CameraLogTests: XCTestCase {
 
     func testRollOffIsContinuousAndBounded() {
         let k = HighlightHandling.knee
-        let below = HighlightHandling.rollOff.apply(Vector3(k, k / 2, 0))
-        XCTAssertEqual(below, Vector3(k, k / 2, 0))
-        let justAbove = HighlightHandling.rollOff.apply(Vector3(k + 1e-9, 0, 0))
+        // Neutral / moderate chroma below the knee passes through untouched.
+        let below = HighlightHandling.rollOff.apply(Vector3(k, k * 0.6, k * 0.4))
+        XCTAssertEqual(below, Vector3(k, k * 0.6, k * 0.4))
+        let justAbove = HighlightHandling.rollOff.apply(Vector3(k + 1e-9, k * 0.6, k * 0.4))
         XCTAssertEqual(justAbove.x, k, accuracy: 1e-8)
-        let huge = HighlightHandling.rollOff.apply(Vector3(1000, 500, 0))
-        XCTAssertLessThan(huge.x, 1)
-        XCTAssertEqual(huge.y / huge.x, 0.5, accuracy: 1e-12, "hue ratio kept")
+        // Four stops of camera log highlight headroom stay strictly separated and < 1.
+        let stops = [1.0, 2.0, 4.0, 8.0].map { HighlightHandling.rollOff.apply(Vector3($0, $0, $0)).x }
+        for i in 0..<(stops.count - 1) {
+            XCTAssertLessThan(stops[i], stops[i + 1], "highlights must stay strictly monotonic")
+        }
+        XCTAssertLessThan(stops.last!, 1.0)
+        // Wide-gamut negative Rec 709 channel (e.g. AWG3 / S-Gamut3.Cine saturated blue)
+        // preserves hue ratios instead of hard-clipping the negative channel to 0.
+        let wide = Vector3(-0.25, 0.15, 0.80)
+        let out = HighlightHandling.rollOff.apply(wide)
+        XCTAssertGreaterThanOrEqual(out.x, 0)
+        let aIn = wide.z, aOut = out.z
+        let rX = ((aOut - out.x) / aOut) / ((aIn - wide.x) / aIn)
+        let rY = ((aOut - out.y) / aOut) / ((aIn - wide.y) / aIn)
+        XCTAssertEqual(rX, rY, accuracy: 1e-9, "wide-gamut negative compression must preserve hue ratios")
     }
 }
