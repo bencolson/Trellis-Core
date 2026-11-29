@@ -43,7 +43,7 @@ import colour
 ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "TrellisCore/Tests/TrellisCoreTests/Fixtures/gamut_reference.json"
 
-THRESHOLD = 1.0
+THRESHOLD = 0.85
 GRADED_THRESHOLD = 0.9
 TOL = 1e-12
 
@@ -87,9 +87,11 @@ def compress(v, threshold: float, limits: np.ndarray, max_a: float) -> np.ndarra
         return v.copy()
     d = (a - v) / a
     m = float(np.max(d))
-    if a <= threshold and m <= threshold:
+    a_thresh = 1.0 - (1.0 - threshold) * min(max(m, 0.0), 1.0)
+    if a <= a_thresh and m <= threshold:
         return v.copy()
-    ap = threshold + (1 - threshold) * smoothstep((a - threshold) / (max_a - threshold)) if a > threshold else a
+    ap = (a_thresh + (1 - a_thresh) * smoothstep((a - a_thresh) / (max_a - a_thresh))
+          if a > a_thresh else a)
     k = 1.0
     if m > threshold:
         h = threshold + (1 - threshold) * smoothstep((m - threshold) / (float(np.max(limits)) - threshold))

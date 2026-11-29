@@ -53,6 +53,13 @@ extension Bake {
         ]
     }
 
+    /// Default chromatic compression threshold for `gamutCompress()` (0.85).
+    /// Colours with chromatic distance ≤ 0.85 and neutrals in [0, 1] pass
+    /// through untouched; saturated out-of-gamut greens/cyans and bright
+    /// saturated reds roll smoothly onto the Rec 709 boundary without flat
+    /// posterisation.
+    public static let defaultGamutThreshold: Double = 0.85
+
     /// Soft gamut compression — an optional alternative to `hardClip` for the
     /// saturated greens and cyans that fall outside Rec 709.
     ///
@@ -63,24 +70,22 @@ extension Bake {
     ///
     /// In linear Rec 709 (the handler's space) a pixel's achromatic value is
     /// `a = max(r, g, b)` and each channel's distance from it is
-    /// `d = (a − c)/a` (0 = neutral, > 1 = outside the gamut). Both the
-    /// distances and `a` itself get the same treatment:
+    /// `d = (a − c)/a` (0 = neutral, > 1 = outside the gamut).
     ///
-    /// - at or below `threshold` nothing moves;
-    /// - above it, a smooth homotopy maps the threshold onto itself and the
-    ///   furthest point Adobe RGB can reach exactly onto the Rec 709 boundary
-    ///   (distance 1.0 for the chromatic side, `a = 1` for the achromatic),
-    ///   pulling the pixel **straight toward the compressed achromatic value**:
-    ///   every channel's distance is scaled by the same factor, so hue and
-    ///   channel ratios are preserved.
+    /// - chromatic distance `m = max(d)` at or below `threshold` does not move;
+    ///   above `threshold`, a smooth homotopy maps `[threshold, maxDistance]`
+    ///   onto `[threshold, 1.0]`, pulling the pixel **straight toward the
+    ///   achromatic value** so hue and channel ratios are preserved;
+    /// - the achromatic threshold is chroma-coupled:
+    ///   `aThreshold = 1 − (1 − threshold) · min(m, 1)`, so pure neutral white
+    ///   `(1, 1, 1)` (`m = 0`) and every neutral in `[0, 1]` stay bit-identical,
+    ///   while hyper-saturated Adobe reds (`m = 1`, `a > 1`) roll smoothly into
+    ///   `[threshold, 1.0]`.
     ///
     /// `hardClip` runs last, catching float noise only — for anything inside
-    /// Adobe RGB it changes nothing. `threshold` defaults to 1.0, where the
-    /// chromatic homotopy degenerates to a boundary snap for out-of-gamut
-    /// channels (monotone, continuous, in-gamut-exact); a threshold below 1.0
-    /// gives the graded soft response. The default is provisional until the
-    /// shape has been judged on real looks.
-    public static func gamutCompress(threshold: Double = 1.0, limits: Vector3? = nil) -> GamutHandler {
+    /// Adobe RGB it changes nothing.
+    public static func gamutCompress(threshold: Double = Bake.defaultGamutThreshold,
+                                     limits: Vector3? = nil) -> GamutHandler {
         let lim = limits ?? adobeToRec709Limits
         let maxDistance = max(max(lim.x, lim.y), lim.z)
         let maxA = adobeToRec709MaxA
@@ -101,10 +106,11 @@ extension Bake {
         let dY = (a - v.y) / a
         let dZ = (a - v.z) / a
         let m = max(max(dX, dY), dZ)
-        guard a > threshold || m > threshold else { return v }
+        let aThreshold = 1.0 - (1.0 - threshold) * min(max(m, 0), 1)
+        guard a > aThreshold || m > threshold else { return v }
 
-        let aCompressed = a > threshold
-            ? threshold + (1 - threshold) * smoothstep((a - threshold) / (maxA - threshold))
+        let aCompressed = a > aThreshold
+            ? aThreshold + (1 - aThreshold) * smoothstep((a - aThreshold) / (maxA - aThreshold))
             : a
         let k: Double
         if m > threshold {

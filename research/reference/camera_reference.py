@@ -64,7 +64,8 @@ CAMERAS = {
 }
 
 D65 = np.array([0.3127, 0.3290])
-KNEE = 0.8
+KNEE = 0.5
+GAMUT_COMPRESS_THRESHOLD = 0.85
 
 
 def npm(primaries) -> np.ndarray:
@@ -79,10 +80,23 @@ def matrix_to(gamut: str, target: str) -> np.ndarray:
     return np.linalg.inv(npm(dst.primaries)) @ npm(src.primaries)
 
 
+def compress_negatives(rgb: np.ndarray, threshold: float = GAMUT_COMPRESS_THRESHOLD) -> np.ndarray:
+    a = rgb.max(axis=-1, keepdims=True)
+    pos = a > 0
+    safe_a = np.where(pos, a, 1.0)
+    d = (safe_a - rgb) / safe_a
+    m = d.max(axis=-1, keepdims=True)
+    t = np.maximum(m - threshold, 0.0) / (1.0 - threshold)
+    h = threshold + (1.0 - threshold) * t / (1.0 + t)
+    k = np.where(m > threshold, h / np.where(m > 0, m, 1.0), 1.0)
+    compressed = np.maximum(safe_a - d * k * safe_a, 0.0)
+    return np.where(pos, compressed, 0.0)
+
+
 def highlights(rgb: np.ndarray, mode: str) -> np.ndarray:
-    v = np.maximum(rgb, 0)
     if mode == "clip":
-        return np.minimum(v, 1)
+        return np.clip(rgb, 0.0, 1.0)
+    v = compress_negatives(rgb)
     m = v.max(axis=-1, keepdims=True)
     t = (m - KNEE) / (1 - KNEE)
     rolled = v * (KNEE + (1 - KNEE) * t / (1 + t)) / np.where(m > 0, m, 1)
